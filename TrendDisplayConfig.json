@@ -1,0 +1,19 @@
+{
+  "mode": "stacked",
+  "parameter": "U",
+  "scales": {
+    "Connection Wire I": {
+      "U": {
+        "mode": "auto"
+      }
+    }
+  },
+  "schema": "SCADA-TREND-DISPLAY-1",
+  "visible_series": [
+    "U",
+    "I",
+    "P",
+    "Q",
+    "f"
+  ]
+}
