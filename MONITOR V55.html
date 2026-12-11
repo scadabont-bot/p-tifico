@@ -1555,9 +1555,17 @@ body.monitor-display #viewport{
             max(6px,env(safe-area-inset-left));
 }
 
+/* Keep the panel in normal layout instead of scaling one composited surface. */
+body.monitor-g1 #screen,
+body.monitor-g2 #screen,
 body.monitor-display #screen{
-    will-change:transform;
-    backface-visibility:hidden;
+    position:relative;
+    left:auto;
+    top:auto;
+    flex:0 0 auto;
+    transform:none;
+    will-change:auto;
+    backface-visibility:visible;
 }
 
 /* Center the G2 badge in the empty quadrant to the right of the main bus. */
@@ -3041,13 +3049,13 @@ window.updateJunctionStatus = function(p){
         return Number.isFinite(number) ? number : null;
     };
     // G1/G2 visual rule: above threshold = red; at/below = green; unknown = gray.
-    // Sources: ct3/ll3 > 1.00 A; rr2 > 0.00 MW; rr3 > 0.00 kV.
+    // Sources: ct3 > 1.00 A; ll1/rr2 > 0.00 MW; rr3 > 0.00 kV.
     const breakerRules={
         "j-main":{
             field:"ct3", threshold:1.00, onlineField:"wire_online"
         },
         "j-generator":{
-            field:"ll3", threshold:1.00, onlineField:"online"
+            field:"ll1", threshold:0.00, onlineField:"online"
         },
         "j-transformer":{
             field:"rr2", threshold:0.00, onlineField:"wire_online"
@@ -3077,11 +3085,12 @@ window.updateJunctionStatus = function(p){
         const el=document.querySelector("." + id);
         if(el){
             const actual=value===null ? "--" : value.toFixed(2);
-            el.title=[
+            const title=[
                 id,
                 `${rule.field} ${actual} > ${rule.threshold.toFixed(2)}`,
                 condition
             ].join(" • ");
+            if(el.title!==title) el.title=title;
         }
     });
 };
@@ -3280,7 +3289,7 @@ function setLarge(id,v){
    SMALL VALUE
    ========================================================= */
 
-function setSmall(id,v){
+function setSmall(id,v,decimals=2){
     const e=document.getElementById(id);
     if(!e) return;
 
@@ -3294,18 +3303,22 @@ function setSmall(id,v){
         1,
         Math.floor(Number(DIGIT_MAP[id] ?? 5))
     );
+    const decimalPlaces=Math.min(
+        6,
+        Math.max(0,Math.floor(Number(decimals) || 0))
+    );
 
     let n=Number(safeValue);
     if(!Number.isFinite(n)) n=0;
 
     const negative=n<0;
-    const fixed=Math.abs(n).toFixed(2);
+    const fixed=Math.abs(n).toFixed(decimalPlaces);
     const parts=fixed.split(".");
     let integerDigits=parts[0].replace(/[^0-9]/g,"");
-    const decimalDigits=parts[1] || "00";
     integerDigits=integerDigits.padStart(maxDigits,"0");
 
-    let displayValue=integerDigits+"."+decimalDigits;
+    let displayValue=integerDigits;
+    if(decimalPlaces>0) displayValue+="."+parts[1];
     if(negative) displayValue="-"+displayValue;
 
     let seg=e.querySelector(".small-seven");
@@ -3316,8 +3329,12 @@ function setSmall(id,v){
         e.appendChild(seg);
     }
 
+    /*
+       Include the formatted string in the cache key. Decimal precision and
+       sign changes then rebuild only the affected segment nodes.
+    */
     if(e.dataset.sevenSegmentValue!==displayValue){
-        updateSegmentChildren(seg, displayValue, smallChar);
+        updateSegmentChildren(seg,displayValue,smallChar);
         e.dataset.sevenSegmentValue=displayValue;
     }
 
@@ -3338,8 +3355,8 @@ function setSmall(id,v){
 /* =========================================================
    NUMBER FORMAT
    ---------------------------------------------------------
-   Decimal TIDAK PERNAH ditampilkan pada Seven Segment kecil.
-   Fungsi ini hanya menjaga kompatibilitas pemanggilan lama.
+   Helper lama untuk pemanggil yang membutuhkan angka bulat tanpa tanda.
+   Presisi tampilan telemetry diatur oleh variable_formats pada setSmall().
    ========================================================= */
 function num(v,d=2){
 
@@ -3357,14 +3374,14 @@ function num(v,d=2){
    INDIVIDUAL SEVEN SEGMENT SETTINGS
    ---------------------------------------------------------
    DIGIT_MAP:
-       JUMLAH DIGIT FISIK yang selalu tampil.
-       Decimal / koma TIDAK dihitung dan TIDAK ditampilkan.
+       JUMLAH DIGIT FISIK minimum sebelum tanda desimal.
+       Tanda desimal dan digit pecahan mengikuti variable_formats.
 
-       5 = 00000
-       4 = 0000
-       3 = 000
-       2 = 00
-       1 = 0
+       5 = 00000.xx
+       4 = 0000.xx
+       3 = 000.xx
+       2 = 00.xx
+       1 = 0.xx
 
    FONT_SIZE_MAP:
        ukuran Seven Segment masing-masing display seperti font-size.
@@ -3468,25 +3485,38 @@ function setOperationalStartInputs(value){
     ].join(":");
 }
 
+function setMonitorText(element,text){
+    if(element.textContent!==text) element.textContent=text;
+}
+
+function setMonitorConnectionStatus(online){
+    const status=document.getElementById("status");
+    setMonitorText(status,(online?"ONLINE":"OFFLINE")+" // "+monitorId+" LIVE TELEMETRY");
+    const className=online?"status ":"status offline";
+    if(status.className!==className) status.className=className;
+}
+
 function renderOperationalCounterState(){
     const days=Math.max(0,Math.floor(Number(operationalCounterState.days)||0));
     const running=Boolean(operationalCounterState.running);
     const startedLabel=formatOperationalStart(operationalCounterState.started_at,true);
-    document.getElementById("operational-modal-days").textContent=days+" Days";
+    setMonitorText(document.getElementById("operational-modal-days"),days+" Days");
     const status=document.getElementById("operational-modal-status");
-    status.textContent=running ? "RUNNING" : "STOPPED";
-    status.classList.toggle("running",running);
-    document.getElementById("operational-modal-started").textContent=startedLabel
-        ? "Mulai: "+startedLabel
-        : "Belum dimulai";
-    const caption=document.getElementById("operational-start-caption");
-    caption.textContent=startedLabel ? "Mulai "+startedLabel : "Belum dimulai";
-    document.getElementById("days-panel").setAttribute(
-        "aria-label",
-        startedLabel
-            ? "Operational Days. Mulai "+startedLabel+". Klik untuk mengatur."
-            : "Operational Days. Belum dimulai. Klik untuk mengatur."
+    setMonitorText(status,running ? "RUNNING" : "STOPPED");
+    if(status.classList.contains("running")!==running){
+        status.classList.toggle("running",running);
+    }
+    setMonitorText(
+        document.getElementById("operational-modal-started"),
+        startedLabel ? "Mulai: "+startedLabel : "Belum dimulai"
     );
+    const caption=document.getElementById("operational-start-caption");
+    setMonitorText(caption,startedLabel ? "Mulai "+startedLabel : "Belum dimulai");
+    const panel=document.getElementById("days-panel");
+    const label=startedLabel
+        ? "Operational Days. Mulai "+startedLabel+". Klik untuk mengatur."
+        : "Operational Days. Belum dimulai. Klik untuk mengatur.";
+    if(panel.getAttribute("aria-label")!==label) panel.setAttribute("aria-label",label);
 }
 
 function openOperationalModal(){
@@ -3600,10 +3630,15 @@ function updatePanel(p){
        CT : ct1 - ct5
        IL : ll1 - ll5
        CM : cm1 - cm5
-       RR : rr1 - rr2
+       RR : rr1 - rr3
 
-       Semua nilai Seven Segment di atas dibatasi MAX 5 karakter.
+       Digit integer minimum mengikuti DIGIT_MAP; pecahan mengikuti payload.
     */
+    const variableFormats=(
+        p.variable_formats &&
+        typeof p.variable_formats==="object"
+    ) ? p.variable_formats : {};
+
     [
         "tk1",
         "tk2",
@@ -3657,12 +3692,24 @@ function updatePanel(p){
            modal. Jangan lakukan scaling tersembunyi berdasarkan label satuan;
            G1 dan G2 harus menampilkan angka yang persis sama dengan preview.
         */
+        const format=(
+            variableFormats[id] &&
+            typeof variableFormats[id]==="object"
+        ) ? variableFormats[id] : null;
+        const decimals=format?format.decimals:2;
 
         // TAMPILKAN ANGKA TERLEBIH DAHULU.
-        setSmall(
-            id,
-            v
-        );
+        setSmall(id,v,decimals);
+
+        /*
+           Tanpa variable_formats, label HTML lama tetap dipakai. Jika format
+           tersedia, termasuk unit kosong, backend menjadi sumber label.
+        */
+        if(format&&Object.prototype.hasOwnProperty.call(format,"unit")){
+            const parameter=document.getElementById(id+"-parameter");
+            const unit=parameter&&parameter.querySelector(".unit,.meter-unit");
+            if(unit) setMonitorText(unit,String(format.unit??""));
+        }
 
     });
 
@@ -3671,32 +3718,7 @@ function updatePanel(p){
         updateJunctionStatus(p);
     }
 
-    const online=!!p.online;
-
-    const s=
-        document.getElementById(
-            "status"
-        );
-
-
-    s.textContent=
-        (
-            online
-            ? "ONLINE"
-            : "OFFLINE"
-        )+
-        " // "+
-        monitorId+
-        " LIVE TELEMETRY";
-
-
-    s.className=
-        "status "+
-        (
-            online
-            ? ""
-            : "offline"
-        );
+    setMonitorConnectionStatus(!!p.online);
 
     updateReferenceLayout(p);
 
@@ -3825,10 +3847,10 @@ function buildReferenceFeederTables(){
 }
 
 function updateReferenceLayout(payload){
-    if(!payload) return;
+    if(!payload || !document.body.classList.contains("monitor-display")) return;
     buildReferenceFeederTables();
     document.querySelectorAll("[data-ref-field]").forEach(cell=>{
-        cell.textContent=referenceNumber(payload[cell.dataset.refField]);
+        setMonitorText(cell,referenceNumber(payload[cell.dataset.refField]));
     });
 }
 
@@ -3868,124 +3890,33 @@ async function refreshReferenceBreakers(){
    ========================================================= */
 
 function fitScreen(){
+    const screen=document.getElementById("screen");
+    if(!screen) return;
 
-    const screen=
-        document.getElementById(
-            "screen"
-        );
+    const viewport=window.visualViewport;
+    const vw=viewport ? viewport.width : window.innerWidth;
+    const vh=viewport ? viewport.height : window.innerHeight;
+    const landscape=document.body.classList.contains("monitor-display");
+    const portrait=document.body.classList.contains("monitor-g1") ||
+        document.body.classList.contains("monitor-g2");
 
-    if(!screen){
-        return;
-    }
-
-
-    const visualViewport=
-        window.visualViewport;
-
-    const vw=
-        visualViewport
-        ? visualViewport.width
-        : window.innerWidth;
-
-    const vh=
-        visualViewport
-        ? visualViewport.height
-        : window.innerHeight;
-
-    if(document.body.classList.contains("monitor-display") && document.getElementById("reference-layout")){
-        const edgePadding=Math.max(0,Math.min(12,Math.min(vw,vh)*0.012));
+    if(landscape || portrait){
+        const width=landscape ? 1920 : 900;
+        const height=landscape ? 900 : 1600;
+        const edgePadding=landscape
+            ?Math.max(0,Math.min(12,Math.min(vw,vh)*0.012))
+            :Math.max(6,Math.min(18,Math.min(vw,vh)*0.018));
         const scale=Math.max(
             0.05,
-            Math.min(
-                (vw-(edgePadding*2))/1920,
-                (vh-(edgePadding*2))/900
-            )
+            Math.min((vw-edgePadding*2)/width,(vh-edgePadding*2)/height)
         );
-        screen.style.zoom="1";
-        screen.style.transform="translate(-50%,-50%) scale("+scale+")";
+        const zoom=String(scale);
+        if(screen.style.zoom!==zoom) screen.style.zoom=zoom;
         return;
     }
 
-
-    /*
-       TIDAK ADA ROTASI.
-
-       Drawing tetap normal / portrait.
-    */
-
-    const isG2=
-        document.body.classList.contains(
-            "monitor-g2"
-        );
-
-    const isG1=
-        document.body.classList.contains(
-            "monitor-g1"
-        );
-
-    if(isG1 || isG2){
-
-        /*
-           Standards-based contain scaling for G1/G2. It preserves the original
-           900 x 1600 drawing and keeps every edge visible on phones, tablets,
-           portrait TVs, landscape displays, and browser zoom changes.
-        */
-        const edgePadding=
-            Math.max(
-                6,
-                Math.min(
-                    18,
-                    Math.min(vw,vh)*0.018
-                )
-            );
-
-        const scale=
-            Math.max(
-                0.05,
-                Math.min(
-                    (vw-(edgePadding*2))/900,
-                    (vh-(edgePadding*2))/1600
-                )
-            );
-
-        screen.style.zoom=
-            "1";
-
-        screen.style.transform=
-            "translate(-50%,-50%) scale("+
-            scale+
-            ")";
-
-    }else if(vw>vh){
-
-        const scale=
-            Math.min(
-                vw/900,
-                vh/1600
-            );
-
-        screen.style.zoom=
-            String(scale);
-
-        screen.style.transform=
-            "translate(-50%,-50%)";
-
-    }else{
-
-        const scale=
-            Math.min(
-                vw/900,
-                vh/1600
-            );
-
-        screen.style.zoom=
-            String(scale);
-
-        screen.style.transform=
-            "translate(-50%,-50%)";
-
-    }
-
+    screen.style.zoom=String(Math.min(vw/900,vh/1600));
+    screen.style.transform="translate(-50%,-50%)";
 }
 
 
@@ -4074,31 +4005,48 @@ initializeSevenSegments();
    JSON TELEMETRY POLLING - NO FLASK / NO SOCKET.IO
    ========================================================= */
 
-let telemetryRefreshInFlight=false;
+let telemetryRefreshInFlight=null;
 
-async function refreshTelemetry(){
-    if(telemetryRefreshInFlight) return;
-    telemetryRefreshInFlight=true;
+async function refreshTelemetry(options={}){
+    const afterCurrent=options.afterCurrent===true;
+    const throwOnError=options.throwOnError===true;
+
+    if(telemetryRefreshInFlight){
+        if(!afterCurrent)return telemetryRefreshInFlight;
+        await telemetryRefreshInFlight;
+    }
 
     const status=document.getElementById("status");
+    const request=(async()=>{
+        try{
+            const response=await fetch(
+                "/MonitorTV.json?t="+Date.now(),
+                {cache:"no-store"}
+            );
+            if(!response.ok) throw new Error("HTTP "+response.status);
+            const data=await response.json();
+            /*
+               updatePanel owns the IEC-104 ONLINE/OFFLINE state. A successful
+               HTTP request only proves that the local web server is reachable;
+               it must not replace an OFFLINE RTU state with ONLINE.
+            */
+            updatePanel(data[monitorId==="G2" ? "p2" : "p1"] || {});
+            return {error:null};
+        }catch(error){
+            setMonitorConnectionStatus(false);
+            return {error};
+        }
+    })();
+
+    telemetryRefreshInFlight=request;
     try{
-        const response=await fetch(
-            "/MonitorTV.json?t="+Date.now(),
-            {cache:"no-store"}
-        );
-        if(!response.ok) throw new Error("HTTP "+response.status);
-        const data=await response.json();
-        /*
-           updatePanel owns the IEC-104 ONLINE/OFFLINE state. A successful HTTP
-           request only proves that the local web server is reachable; it must
-           not overwrite an OFFLINE RTU state with ONLINE.
-        */
-        updatePanel(data[monitorId==="G2" ? "p2" : "p1"] || {});
-    }catch(error){
-        status.textContent="OFFLINE // "+monitorId+" LIVE TELEMETRY";
-        status.className="status offline";
+        const result=await request;
+        if(result.error&&throwOnError)throw result.error;
+        return result;
     }finally{
-        telemetryRefreshInFlight=false;
+        if(telemetryRefreshInFlight===request){
+            telemetryRefreshInFlight=null;
+        }
     }
 }
 
@@ -4165,6 +4113,9 @@ const TV_DEFAULTS={
     rr3:["measure_control1","Uab_L"]
 };
 const TV_RECTANGLES=["j-main","j-generator","j-transformer","j-transformer-bottom"];
+const TV_FIXED_POWER_UNITS={
+    ct4:"MW",ct5:"Mvar",ll1:"MW",ll2:"Mvar",rr2:"MW"
+};
 const TV_EDITOR_IDS=[
     "tv-setting-option","tv-device","tv-asdu","tv-ioa",
     "tv-coefficient","tv-ctpt","tv-formula","tv-offset",
@@ -4225,6 +4176,7 @@ function ensureEditor(){
             <label><span>Unit</span><input id="tv-unit" autocomplete="off"></label>
             <label><span>Decimal</span><input id="tv-decimal" type="number" min="0" max="6" value="2"></label>
           </div>
+          <div class="tv-unit-constraint" id="tv-unit-constraint" hidden></div>
         </section>
 
         <section class="tv-variable-only tv-preview-card" id="tv-value-preview">
@@ -4392,6 +4344,7 @@ function collectTvAddress(){
     }
     return {
         ...binding,
+        mode:"manual",
         Device_Addr:document.getElementById("tv-device").value.trim(),
         ASDU:editorNumber("tv-asdu",0),
         IOA:editorNumber("tv-ioa",0),
@@ -4400,7 +4353,10 @@ function collectTvAddress(){
         Formula:document.getElementById("tv-formula").value.trim(),
         Add_Offset:editorNumber("tv-offset",0),
         Unit:document.getElementById("tv-unit").value.trim(),
-        Decimals:editorNumber("tv-decimal",2)
+        Decimals:Math.min(
+            6,
+            Math.max(0,Math.floor(editorNumber("tv-decimal",2)))
+        )
     };
 }
 
@@ -4592,6 +4548,13 @@ async function openTvEditor(kind,name){
     document.getElementById("tv-operator").value="=";
     document.getElementById("tv-threshold").value=1;
     if(kind==="variable")fillVariableInputs(cfg);
+    const fixedPowerUnit=TV_FIXED_POWER_UNITS[name];
+    const unitConstraint=document.getElementById("tv-unit-constraint");
+    unitConstraint.hidden=!fixedPowerUnit;
+    unitConstraint.textContent=fixedPowerUnit
+        ?`Field daya ini memakai konversi output tetap ke ${fixedPowerUnit}. `+
+            "Unit yang disimpan tidak mengubah skala atau label layar."
+        :"";
     updateTvSourceSummary(cfg);
 
     document.querySelectorAll(".tv-rect-only").forEach(
@@ -4637,22 +4600,41 @@ async function saveTvEditor(){
     const message=document.getElementById("tv-editor-message");
     message.textContent="Menyimpan...";
     setEditorDisabled(true);
+    let result;
     try{
         const response=await fetch("/MonitorTVConfig.json",{
             method:"POST",
             headers:{"Content-Type":"application/json"},
             body:JSON.stringify(tvConfig)
         });
-        const result=await responseJson(response);
-        message.textContent=result.message||"Save berhasil";
-        setTimeout(
-            ()=>document.getElementById("tv-editor").classList.remove("open"),
-            700
-        );
+        result=await responseJson(response);
     }catch(error){
         message.textContent=error.message||"Save gagal";
         setEditorDisabled(false);
+        return;
     }
+
+    message.textContent=(result.message||"Save berhasil")+" Memuat telemetry...";
+    try{
+        /*
+           Wait for any older poll, then request a snapshot started after the
+           save so the visible value, decimals, and unit use the saved binding.
+        */
+        await refreshTelemetry({afterCurrent:true,throwOnError:true});
+    }catch(error){
+        message.textContent=
+            (result.message||"Save berhasil")+
+            " Namun refresh telemetry gagal: "+
+            (error.message||"kesalahan tidak diketahui");
+        setEditorDisabled(false);
+        return;
+    }
+
+    message.textContent=result.message||"Save berhasil";
+    setTimeout(
+        ()=>document.getElementById("tv-editor").classList.remove("open"),
+        700
+    );
 }
 
 document.addEventListener("click",event=>{
@@ -4815,6 +4797,16 @@ document.addEventListener("click",event=>{
     gap:5px;
 }
 .tv-calculation-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tv-unit-constraint{
+    margin-top:10px;
+    padding:9px 10px;
+    color:#fde68a;
+    background:#221707;
+    border-left:3px solid #f59e0b;
+    border-radius:6px;
+    font-size:11px;
+    line-height:1.4;
+}
 .tv-breaker-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .tv-breaker-grid input[type="color"]{
     padding:4px;

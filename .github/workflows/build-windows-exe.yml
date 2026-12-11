@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python build dependencies
-        run: python -m pip install "pyinstaller==6.16.0" "pillow==12.3.0"
+        run: python -m pip install "pyinstaller==6.16.0" "pillow==12.3.0" "tkcalendar==1.6.1"
 
       - name: Validate source and behavioral tests
         shell: pwsh
@@ -146,6 +146,7 @@ jobs:
               "MQTTConfig.json",
               "UIRealtimeBindings.json",
               "MonitorTVConfig.json",
+              "TrendDisplayConfig.json",
               "UserAccounts.json",
               "UserAccounts.seed.json",
               "CBZ8000AppData.json"
@@ -155,6 +156,25 @@ jobs:
                 throw "$installerName missing installed file: $file"
               }
             }
+
+            $configurationFiles = @(
+              Get-Item "CBZ8000AppData.json", "UIRealtimeBindings.json",
+                "MonitorTVConfig.json", "MQTTConfig.json", "TrendDisplayConfig.json"
+              Get-ChildItem -File -Filter "ListSetting *.csv"
+              Get-ChildItem -File -Filter "StatusSetting *.csv"
+            )
+            foreach ($sourceFile in $configurationFiles) {
+              $installedFile = Join-Path $installDir $sourceFile.Name
+              if (-not (Test-Path $installedFile)) {
+                throw "$installerName missing configuration: $($sourceFile.Name)"
+              }
+              $expectedHash = (Get-FileHash $sourceFile.FullName -Algorithm SHA256).Hash
+              $installedHash = (Get-FileHash $installedFile -Algorithm SHA256).Hash
+              if ($expectedHash -ne $installedHash) {
+                throw "$installerName configuration differs from build source: $($sourceFile.Name)"
+              }
+            }
+            Write-Host "$installerName verified $($configurationFiles.Count) configuration files against build source."
 
             $communication = Get-Content `
               (Join-Path $installDir "CommunicationConfig.json") `
