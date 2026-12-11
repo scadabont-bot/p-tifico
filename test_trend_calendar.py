@@ -57,7 +57,8 @@ class TrendCalendarTests(unittest.TestCase):
             connection.execute(
                 "INSERT INTO trend_samples VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    int(datetime.datetime.combine(self.yesterday, datetime.time(12)).timestamp()),
+                    # Always outside the rolling 24-hour Live view, regardless of time of day.
+                    int(datetime.datetime.combine(self.yesterday, datetime.time.min).timestamp()),
                     scada.TREND_DEVICES[0], "192.0.2.10", "ONLINE", 6.25, 12.5, 125, 25, 50,
                 ),
             )
